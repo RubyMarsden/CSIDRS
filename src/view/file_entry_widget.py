@@ -60,6 +60,7 @@ class FileEntryWidget(QWidget):
             self.model.import_all_files(filenames)
 
     def on_imported_files_updated(self):
+        self.filename_tree_widget.clear()
         for filename in self.model.imported_files:
             base_name = os.path.basename(filename)
             filename_item = QTreeWidgetItem(self.filename_tree_widget)
