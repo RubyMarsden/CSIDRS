@@ -50,41 +50,47 @@ class SidrsModel:
     #################
 
     def import_all_files(self, filenames):
-        duplicate_files = set(filenames).intersection(set(self.imported_files))
-        if len(duplicate_files) != 0:
-            raise Exception("The files: " + str(duplicate_files) + " have already been imported.")
+        filenames = dict.fromkeys(filenames)
+        if not filenames:
+            raise Exception("No sample names have been imported - have you selected files?")
 
-        self.imported_files.extend(filenames)
+        imported = set(self.imported_files)
+        new_files = [path for path in filenames if path not in imported]
+        if not new_files:
+            return
 
-        sample_names_by_filename = self._sample_names_from_filenames(filenames)
-        unique_sample_names = set(sample_names_by_filename.values())
-        sorted_sample_names = list(unique_sample_names)
-        sorted_sample_names.sort()
-        samples_by_name = {}
-        for i, sample_name in enumerate(sorted_sample_names):
+        # Match existing samples by source file, even if the user renamed them.
+        names = self._sample_names_from_filenames(self.imported_files + new_files)
+        samples_by_name = {names[spot.filename]: sample for sample in self.samples for spot in sample.spots}
+        existing_names = self.get_samples_by_name()
+        new_samples = []
+        new_names = sorted(set(names.values()).difference(samples_by_name))
+        for i, sample_name in enumerate(new_names, start=len(self.samples)):
+            if sample_name in existing_names:
+                raise ValueError(f"Sample name '{sample_name}' is already in use. "
+                                 "Rename the existing sample before importing these files.")
             sample = Sample(sample_name)
             sample.colour = colour_list[i]
             sample.q_colour = q_colour_list[i]
             samples_by_name[sample_name] = sample
+            new_samples.append(sample)
 
-        spots = []
-        for filename in filenames:
-            spot = self._parse_asc_file_into_data(filename)
-            sample_name = sample_names_by_filename[filename]
-            sample = samples_by_name[sample_name]
-            sample.spots.append(spot)
-            spots.append(spot)
-
-        self.samples = list(samples_by_name.values())
-
-        if len({spot.number_of_count_measurements for spot in spots}) != 1:
+        # Validate the batch before marking any of its paths as imported.
+        spots = [self._parse_asc_file_into_data(filename) for filename in new_files]
+        counts = {spot.number_of_count_measurements for spot in spots}
+        if self.number_of_count_measurements is not None:
+            counts.add(self.number_of_count_measurements)
+        if len(counts) != 1:
             raise Exception("Spots have different numbers of cycles - you may have input two separate sessions")
 
+        self.analytical_condition_data = self._parse_asc_file_into_analytical_conditions_data(new_files[0])
+        for filename, spot in zip(new_files, spots):
+            sample = samples_by_name[names[filename]]
+            spot.sample_name = sample.name
+            sample.spots.append(spot)
+        self.samples.extend(new_samples)
+        self.imported_files.extend(new_files)
         self.number_of_count_measurements = spots[0].number_of_count_measurements
-
-        filename_for_analytical_conditions = filenames[0]
-        self.analytical_condition_data = self._parse_asc_file_into_analytical_conditions_data(
-            filename_for_analytical_conditions)
 
         signals.importedFilesUpdated.emit()
         signals.sampleNamesUpdated.emit()
@@ -128,9 +134,7 @@ class SidrsModel:
 
         unique_full_sample_names = set(full_sample_names.values())
 
-        if len(unique_full_sample_names) == 0:
-            raise Exception("No sample names have been imported - have you selected files?")
-        elif len(unique_full_sample_names) == 1:
+        if len(unique_full_sample_names) == 1:
             sample_names = full_sample_names
         else:
             # Best effort attempt to strip common prefixes which are usually operator name and mount name.
